@@ -15,9 +15,6 @@ from sklearn.metrics import mean_absolute_error
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
-from mp236_pipeline.preprocessing import clean_dataframe
-
-
 BASE_DIR = Path(__file__).resolve().parents[2]
 PARAMS_PATH = BASE_DIR / "params.yaml"
 RAW_TRAIN_PATH = BASE_DIR / "data" / "raw" / "train.csv"
@@ -64,14 +61,12 @@ def main():
         )
 
     later["date"] = pd.to_datetime(later["date"])
-    later["session_minutes"] = pd.to_numeric(
-        later["session_minutes"]
-    ).astype(float)
     later = later.sort_values("date", kind="mergesort").reset_index(drop=True)
 
-    # Split chronologically before fitting the model's imputers and encoder.
-    later_train = clean_dataframe(later.iloc[:210].copy())
-    check = clean_dataframe(later.iloc[210:].copy())
+    # later.csv is already clean. Keep the chronological split unchanged and
+    # do not apply the training-data cleaning transformations to it again.
+    later_train = later.iloc[:210].copy()
+    check = later.iloc[210:].copy()
 
     target = params["target_column"]
     train_rows = pd.concat([train, later_train], ignore_index=True)

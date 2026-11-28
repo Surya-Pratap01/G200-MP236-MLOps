@@ -26,9 +26,11 @@ FEATURES = [
 
 def main():
     metadata = json.loads(MODEL_META_PATH.read_text(encoding="utf-8"))
-    if str(metadata["model_version"]) != "2":
+    if metadata.get("model_name") != "MP236_EV_Energy_Prediction_Model":
+        raise ValueError(f"Unexpected champion model: {metadata.get('model_name')}")
+    if str(metadata.get("model_version")) not in {"1", "2"}:
         raise ValueError(
-            f"Expected exported champion version 2, got {metadata['model_version']}"
+            f"Unexpected exported champion version: {metadata.get('model_version')}"
         )
 
     holdout = pd.read_csv(HOLDOUT_PATH)

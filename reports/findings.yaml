@@ -65,6 +65,6 @@ monitoring:
     Highway: 14.914401
     Residential: 15.896561
   worst_served_group: Mall
-  mae_v1_on_check: 16.115556  # v1 on the last 30% of later.csv (by date)
-  mae_v2_on_check: 3.463619  # v2 on the same rows
+  mae_v1_on_check: 16.323976  # v1 on the last 30% of later.csv (by date)
+  mae_v2_on_check: 3.998394  # v2 on the same rows
   decision: promote  # promote or keep
