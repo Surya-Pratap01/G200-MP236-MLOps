@@ -20,7 +20,7 @@ PARAMS_PATH = BASE_DIR / "params.yaml"
 RAW_TRAIN_PATH = BASE_DIR / "data" / "raw" / "train.csv"
 CLEAN_TRAIN_PATH = BASE_DIR / "data" / "processed" / "train_cleaned.csv"
 LATER_PATH = BASE_DIR / "data" / "raw" / "later.csv"
-V1_MODEL_PATH = BASE_DIR / "models" / "model.joblib"
+V1_MODEL_PATH = BASE_DIR / "models" / "v1_model.joblib"
 MODEL_META_PATH = BASE_DIR / "models" / "model_meta.json"
 MLFLOW_DB_PATH = BASE_DIR / "mlflow.db"
 
@@ -81,6 +81,34 @@ def main():
             f"Expected 1210 fit rows and 90 check rows; got {len(X_train)} and {len(X_check)}"
         )
 
+    tracking_uri = f"sqlite:///{MLFLOW_DB_PATH.as_posix()}"
+    mlflow.set_tracking_uri(tracking_uri)
+    mlflow.set_registry_uri(tracking_uri)
+    client = MlflowClient(
+        tracking_uri=tracking_uri,
+        registry_uri=tracking_uri,
+    )
+
+    try:
+        client.get_registered_model(MODEL_NAME)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not find the registered V1 model {MODEL_NAME!r}. "
+            "Stop and check the MLflow registry before continuing."
+        ) from exc
+
+    versions = client.search_model_versions(f"name='{MODEL_NAME}'")
+    has_v1 = any(str(version.version) == "1" for version in versions)
+    has_v2 = any(str(version.version) == "2" for version in versions)
+    if not has_v1:
+        raise RuntimeError("The registry does not contain expected V1 / Version 1.")
+
+    # Keep V1 independent from model.joblib, which is overwritten with the
+    # selected champion and may already contain V2 on a later script run.
+    if not V1_MODEL_PATH.is_file():
+        raise FileNotFoundError(f"Preserved V1 model not found: {V1_MODEL_PATH}")
+    v1_model = joblib.load(V1_MODEL_PATH)
+
     model_settings = params["model"]
     random_state = params["training"]["random_state"]
 
@@ -108,7 +136,6 @@ def main():
     ])
 
     # Compare V1 and V2 on the identical final 90 later rows.
-    v1_model = joblib.load(V1_MODEL_PATH)
     v2_model.fit(X_train, y_train)
 
     mae_v1 = float(mean_absolute_error(y_check, v1_model.predict(X_check)))
@@ -118,28 +145,6 @@ def main():
     print(f"V1 MAE on same 90 rows: {mae_v1:.6f}")
     print(f"V2 MAE on same 90 rows: {mae_v2:.6f}")
     print(f"Promotion decision: {'promote' if promote else 'keep'}")
-
-    tracking_uri = f"sqlite:///{MLFLOW_DB_PATH.as_posix()}"
-    mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_registry_uri(tracking_uri)
-    client = MlflowClient(
-        tracking_uri=tracking_uri,
-        registry_uri=tracking_uri,
-    )
-
-    try:
-        client.get_registered_model(MODEL_NAME)
-    except Exception as exc:
-        raise RuntimeError(
-            f"Could not find the registered V1 model {MODEL_NAME!r}. "
-            "Stop and check the MLflow registry before continuing."
-        ) from exc
-
-    versions = client.search_model_versions(f"name='{MODEL_NAME}'")
-    if not any(str(version.version) == "1" for version in versions):
-        raise RuntimeError("The registry does not contain expected V1 / Version 1.")
-    if any(str(version.version) == "2" for version in versions):
-        raise RuntimeError("Version 2 already exists; inspect MLflow before rerunning.")
 
     mlflow.set_experiment(params["mlflow"]["experiment_name"])
     with mlflow.start_run(run_name="stage4_v2_chronological") as run:
@@ -170,15 +175,19 @@ def main():
         )
         run_id = run.info.run_id
 
-    registered_v2 = mlflow.register_model(
-        model_uri=f"runs:/{run_id}/v2_model",
-        name=MODEL_NAME,
-        await_registration_for=300,
-    )
-    if str(registered_v2.version) != "2":
-        raise RuntimeError(
-            f"Expected V2 to register as Version 2, got {registered_v2.version}"
+    if has_v2:
+        registered_v2 = client.get_model_version(MODEL_NAME, "2")
+        print("Version 2 already exists; reusing it without duplicate registration.")
+    else:
+        registered_v2 = mlflow.register_model(
+            model_uri=f"runs:/{run_id}/v2_model",
+            name=MODEL_NAME,
+            await_registration_for=300,
         )
+        if str(registered_v2.version) != "2":
+            raise RuntimeError(
+                f"Expected V2 to register as Version 2, got {registered_v2.version}"
+            )
 
     champion_version = "2" if promote else "1"
     client.set_registered_model_alias(
@@ -188,7 +197,7 @@ def main():
     )
 
     champion_model = v2_model if promote else v1_model
-    joblib.dump(champion_model, V1_MODEL_PATH)
+    joblib.dump(champion_model, BASE_DIR / "models" / "model.joblib")
     MODEL_META_PATH.write_text(
         json.dumps({
             "model_name": MODEL_NAME,
@@ -200,7 +209,7 @@ def main():
 
     print(f"Registered V2 as version {registered_v2.version}")
     print(f"Champion version: {champion_version}")
-    print(f"Exported champion to {V1_MODEL_PATH}")
+    print(f"Exported champion to {BASE_DIR / 'models' / 'model.joblib'}")
 
 
 if __name__ == "__main__":
